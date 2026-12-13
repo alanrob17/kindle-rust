@@ -1,9 +1,21 @@
+use regex::Regex;
+use std::borrow::Cow;
+use std::sync::LazyLock;
+
+static DOCUMENTS_PREFIX_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z]:\\Documents\\").expect("valid documents prefix regex"));
+
+static GUID_UNDERSCORE_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"_[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
+        .expect("valid GUID regex")
+});
+
 /// Cleans raw directory listing lines by stripping leading `<drive>:\Documents\`
 /// and excluding `Downloads`, `.cache`, and `dictionary` entries.
 pub fn clean_files(lines: Vec<String>) -> Vec<String> {
     lines
         .into_iter()
-        .map(|line| strip_documents_prefix(&line).to_string())
+        .map(|line| strip_documents_prefix(&line).into_owned())
         .filter(|line| {
             let lower = line.to_ascii_lowercase();
             !lower.contains("downloads")
@@ -54,13 +66,8 @@ pub fn get_delete_folders(books: &[String], folders: &[String]) -> Vec<String> {
         .collect()
 }
 
-fn strip_documents_prefix(line: &str) -> &str {
-    let bytes = line.as_bytes();
-    if bytes.len() >= 13 && bytes[0].is_ascii_alphabetic() && &bytes[1..13] == b":\\Documents\\" {
-        &line[13..]
-    } else {
-        line
-    }
+fn strip_documents_prefix(line: &str) -> Cow<'_, str> {
+    DOCUMENTS_PREFIX_RE.replace(line, "")
 }
 
 fn is_book_folder(books: &[String], folder: &str) -> bool {
@@ -71,42 +78,7 @@ fn is_book_folder(books: &[String], folder: &str) -> bool {
 }
 
 fn remove_guid_and_underscore(input: &str) -> String {
-    const GUID_LEN: usize = 37;
-    let bytes = input.as_bytes();
-    if bytes.len() < GUID_LEN {
-        return input.trim().to_string();
-    }
-
-    let mut result = String::with_capacity(input.len());
-    let mut last = 0;
-    let mut i = 0;
-
-    while i + GUID_LEN <= bytes.len() {
-        if is_guid_with_underscore(&bytes[i..i + GUID_LEN]) {
-            result.push_str(&input[last..i]);
-            i += GUID_LEN;
-            last = i;
-        } else {
-            i += 1;
-        }
-    }
-
-    result.push_str(&input[last..]);
-    result.trim().to_string()
-}
-
-fn is_guid_with_underscore(s: &[u8]) -> bool {
-    s.len() == 37
-        && s[0] == b'_'
-        && s[1..9].iter().all(u8::is_ascii_hexdigit)
-        && s[9] == b'-'
-        && s[10..14].iter().all(u8::is_ascii_hexdigit)
-        && s[14] == b'-'
-        && s[15..19].iter().all(u8::is_ascii_hexdigit)
-        && s[19] == b'-'
-        && s[20..24].iter().all(u8::is_ascii_hexdigit)
-        && s[24] == b'-'
-        && s[25..37].iter().all(u8::is_ascii_hexdigit)
+    GUID_UNDERSCORE_RE.replace_all(input, "").trim().to_string()
 }
 
 fn replace_ascii_ignore_case(input: &str, pattern: &str) -> String {
